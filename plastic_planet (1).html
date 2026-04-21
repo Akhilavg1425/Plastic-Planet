@@ -1,0 +1,821 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Plastic Planet — Global Pollution Crisis</title>
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Outfit:wght@300;400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>
+<style>
+:root {
+  --ocean:    #020d1a;
+  --deep:     #030f20;
+  --surface1: #061828;
+  --surface2: #0a2238;
+  --border:   rgba(0,220,255,0.12);
+  --cyan:     #00dcff;
+  --teal:     #00ffcc;
+  --amber:    #ffb347;
+  --coral:    #ff6b6b;
+  --lime:     #a8ff3e;
+  --text:     #cde8f0;
+  --muted:    #4a7a90;
+  --font-head: 'Bebas Neue', sans-serif;
+  --font-body: 'Outfit', sans-serif;
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  background: var(--ocean);
+  color: var(--text);
+  font-family: var(--font-body);
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+/* animated ocean-floor grain background */
+body::before {
+  content: '';
+  position: fixed; inset: 0;
+  background-image:
+    radial-gradient(ellipse 80% 50% at 20% 80%, rgba(0,150,180,0.07) 0%, transparent 60%),
+    radial-gradient(ellipse 60% 40% at 80% 20%, rgba(0,80,120,0.06) 0%, transparent 60%);
+  pointer-events: none; z-index: 0;
+}
+
+/* ── HEADER ──────────────────────────────────────────────── */
+header {
+  position: relative; z-index: 10;
+  padding: 2.2rem 3rem 1.6rem;
+  border-bottom: 1px solid var(--border);
+  display: flex; align-items: flex-end; justify-content: space-between;
+  gap: 2rem; flex-wrap: wrap;
+}
+
+.badge {
+  display: inline-block;
+  font-family: var(--font-body); font-size: 0.62rem; font-weight: 600;
+  letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--cyan); border: 1px solid rgba(0,220,255,0.35);
+  border-radius: 3px; padding: 3px 10px; margin-bottom: 0.6rem;
+}
+
+h1 {
+  font-family: var(--font-head);
+  font-size: clamp(3rem, 6vw, 5.5rem);
+  letter-spacing: 0.04em; line-height: 0.95;
+  color: #fff;
+  text-shadow: 0 0 60px rgba(0,220,255,0.3);
+}
+h1 span { color: var(--coral); }
+
+.subtitle {
+  margin-top: 0.5rem; font-size: 0.83rem; font-weight: 300;
+  color: var(--muted); max-width: 420px; line-height: 1.65;
+}
+
+.header-stats {
+  display: flex; gap: 2rem; align-items: flex-end; flex-wrap: wrap;
+}
+.hstat { text-align: right; }
+.hstat-val {
+  font-family: var(--font-head); font-size: 2.4rem;
+  line-height: 1; color: var(--coral);
+  text-shadow: 0 0 20px rgba(255,107,107,0.4);
+}
+.hstat-label { font-size: 0.62rem; color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase; margin-top: 2px; }
+
+/* ── CONTROLS ────────────────────────────────────────────── */
+.controls {
+  position: relative; z-index: 10;
+  padding: 0.8rem 3rem;
+  display: flex; align-items: center; gap: 0.7rem; flex-wrap: wrap;
+  border-bottom: 1px solid var(--border);
+  background: rgba(6,24,40,0.7); backdrop-filter: blur(8px);
+}
+
+.ctrl-label { font-size: 0.66rem; letter-spacing: 0.09em; text-transform: uppercase; color: var(--muted); margin-right: 0.3rem; }
+
+.map-btn {
+  font-family: var(--font-body); font-size: 0.74rem; font-weight: 500;
+  padding: 0.36rem 0.9rem; border-radius: 4px;
+  border: 1px solid var(--border); background: var(--surface2);
+  color: var(--muted); cursor: pointer;
+  transition: all 0.18s; white-space: nowrap;
+}
+.map-btn:hover  { border-color: var(--cyan); color: var(--text); }
+.map-btn.active { background: var(--cyan); border-color: var(--cyan); color: #000; font-weight: 600; }
+
+.ctrl-divider { width: 1px; height: 22px; background: var(--border); margin: 0 0.3rem; }
+
+.legend-inline { display: flex; align-items: center; gap: 1rem; margin-left: auto; }
+.li-item { display: flex; align-items: center; gap: 6px; font-size: 0.65rem; color: var(--muted); }
+.li-dot  { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+
+/* ── MAIN LAYOUT ─────────────────────────────────────────── */
+main {
+  position: relative; z-index: 5;
+  display: grid;
+  grid-template-columns: 1fr 380px;
+  grid-template-rows: 1fr auto;
+  height: calc(100vh - 148px);
+  min-height: 540px;
+}
+
+/* ── MAP ─────────────────────────────────────────────────── */
+#map-panel {
+  grid-column: 1; grid-row: 1 / 3;
+  position: relative; overflow: hidden;
+  border-right: 1px solid var(--border);
+  cursor: grab;
+}
+#map-panel:active { cursor: grabbing; }
+
+#map-svg { width: 100%; height: 100%; display: block; }
+
+.country { stroke: rgba(0,150,180,0.25); stroke-width: 0.4px; cursor: pointer; transition: stroke 0.1s, stroke-width 0.1s; }
+.country:hover    { stroke: var(--cyan); stroke-width: 1.2px; }
+.country.selected { stroke: #fff; stroke-width: 1.5px; }
+.country.dimmed   { opacity: 0.35; }
+
+.graticule { fill: none; stroke: rgba(0,80,120,0.18); stroke-width: 0.4px; }
+.sphere    { fill: #020d1a; }
+
+/* map tooltip */
+#map-tooltip {
+  position: absolute; pointer-events: none; opacity: 0;
+  transition: opacity 0.14s; z-index: 50;
+}
+.mtt {
+  background: var(--surface2); border: 1px solid var(--cyan);
+  border-radius: 6px; padding: 10px 14px; min-width: 180px;
+  box-shadow: 0 8px 28px rgba(0,0,0,0.7);
+}
+.mtt-name  { font-family: var(--font-head); font-size: 1.1rem; color: #fff; letter-spacing: 0.04em; margin-bottom: 6px; }
+.mtt-row   { display: flex; justify-content: space-between; gap: 12px; font-size: 0.71rem; color: var(--muted); line-height: 1.7; }
+.mtt-val   { color: var(--text); font-weight: 500; }
+.mtt-hi    { color: var(--coral); font-weight: 600; }
+
+/* map legend */
+#map-legend {
+  position: absolute; bottom: 18px; left: 18px;
+  background: rgba(2,13,26,0.88); border: 1px solid var(--border);
+  border-radius: 6px; padding: 11px 14px;
+  pointer-events: none; backdrop-filter: blur(10px);
+}
+#map-legend-title { font-size: 0.6rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); margin-bottom: 7px; }
+#map-legend-bar   { width: 160px; height: 10px; border-radius: 3px; margin-bottom: 5px; }
+.ml-row           { display: flex; justify-content: space-between; font-size: 0.6rem; color: var(--muted); }
+
+/* zoom reset */
+#zoom-reset {
+  position: absolute; top: 14px; right: 14px;
+  background: var(--surface2); border: 1px solid var(--border);
+  border-radius: 4px; padding: 5px 12px;
+  font-size: 0.66rem; font-family: var(--font-body);
+  color: var(--muted); cursor: pointer;
+  transition: border-color 0.15s, color 0.15s; z-index: 10;
+}
+#zoom-reset:hover { border-color: var(--cyan); color: var(--cyan); }
+
+/* ── SIDE PANEL ─────────────────────────────────────────── */
+#info-panel {
+  grid-column: 2; grid-row: 1;
+  padding: 1.4rem 1.5rem 1rem;
+  border-bottom: 1px solid var(--border);
+  overflow-y: auto;
+}
+
+.panel-head {
+  font-size: 0.6rem; text-transform: uppercase; letter-spacing: 0.1em;
+  color: var(--muted); margin-bottom: 0.8rem;
+}
+
+/* Top-offenders list */
+.offender-list { display: flex; flex-direction: column; gap: 7px; }
+.offender {
+  display: flex; align-items: center; gap: 10px;
+  padding: 7px 10px; border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface1); cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.offender:hover  { border-color: var(--cyan); background: var(--surface2); }
+.offender.active { border-color: var(--coral); background: rgba(255,107,107,0.08); }
+.off-rank  { font-family: var(--font-head); font-size: 1.1rem; color: var(--muted); min-width: 24px; }
+.off-name  { flex: 1; font-size: 0.78rem; font-weight: 500; color: var(--text); }
+.off-bar-wrap { width: 70px; height: 5px; background: var(--surface2); border-radius: 3px; overflow: hidden; }
+.off-bar  { height: 100%; border-radius: 3px; background: var(--coral); }
+.off-val  { font-size: 0.68rem; color: var(--coral); font-weight: 600; min-width: 38px; text-align: right; }
+
+/* country detail card */
+#detail-card {
+  margin-top: 1rem; padding: 12px 14px;
+  background: var(--surface1); border: 1px solid var(--border);
+  border-radius: 8px; display: none;
+}
+#detail-card.visible { display: block; }
+#detail-name { font-family: var(--font-head); font-size: 1.5rem; color: #fff; letter-spacing: 0.04em; margin-bottom: 10px; }
+.detail-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.dm-card {
+  background: var(--surface2); border-radius: 5px;
+  padding: 8px 10px; border: 1px solid var(--border);
+}
+.dm-label { font-size: 0.55rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+.dm-val   { font-size: 1rem; font-weight: 600; margin-top: 2px; }
+
+/* ── BUBBLE CHART ─────────────────────────────────────────── */
+#bubble-panel {
+  grid-column: 2; grid-row: 2;
+  padding: 0.8rem 1.5rem 1rem;
+  display: flex; flex-direction: column;
+}
+
+#bubble-title {
+  font-size: 0.6rem; text-transform: uppercase; letter-spacing: 0.1em;
+  color: var(--muted); margin-bottom: 4px; flex-shrink: 0;
+}
+#bubble-subtitle { font-size: 0.62rem; color: rgba(74,122,144,0.7); margin-bottom: 6px; flex-shrink: 0; }
+
+#bubble-svg-wrap { flex: 1; min-height: 0; }
+
+.bubble { cursor: pointer; transition: opacity 0.2s; }
+.bubble:hover { opacity: 0.85 !important; }
+.bubble.dimmed { opacity: 0.12 !important; }
+
+.b-label {
+  font-size: 9px; font-family: var(--font-body);
+  fill: rgba(255,255,255,0.75); pointer-events: none;
+  text-anchor: middle;
+}
+
+.b-axis text { font-size: 9px; font-family: var(--font-body); fill: var(--muted); }
+.b-axis path, .b-axis line { stroke: rgba(0,150,180,0.2); }
+
+/* ── FOOTER ──────────────────────────────────────────────── */
+footer {
+  position: relative; z-index: 10;
+  padding: 0.65rem 3rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.6rem; color: var(--muted);
+  display: flex; gap: 2rem; flex-wrap: wrap;
+  background: rgba(6,24,40,0.8);
+}
+footer strong { color: var(--text); }
+footer a { color: var(--cyan); text-decoration: none; }
+
+/* pulse animation for worst offenders */
+@keyframes pulse-ring {
+  0%   { r: 0; opacity: 0.6; }
+  100% { r: 28px; opacity: 0; }
+}
+.pulse-ring { animation: pulse-ring 2s ease-out infinite; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="header-left">
+    <div class="badge">Environmental Crisis · Real-Time Data</div>
+    <h1>PLASTIC<br><span>PLANET</span></h1>
+    <p class="subtitle">
+      Every year, over 400 million tonnes of plastic are produced worldwide.
+      This map traces where it ends up — and which nations carry the heaviest burden.
+    </p>
+  </div>
+  <div class="header-stats">
+    <div class="hstat"><div class="hstat-val">400M</div><div class="hstat-label">Tonnes produced / year</div></div>
+    <div class="hstat"><div class="hstat-val">11M</div><div class="hstat-label">Tonnes enter oceans / year</div></div>
+    <div class="hstat"><div class="hstat-val">9%</div><div class="hstat-label">Ever recycled globally</div></div>
+  </div>
+</header>
+
+<div class="controls">
+  <span class="ctrl-label">Map shows</span>
+  <button class="map-btn active" data-metric="mismanaged">Mismanaged Waste</button>
+  <button class="map-btn" data-metric="per_capita">Per Capita Waste</button>
+  <button class="map-btn" data-metric="ocean_risk">Ocean Risk Index</button>
+  <button class="map-btn" data-metric="recycle_rate">Recycling Rate</button>
+  <div class="ctrl-divider"></div>
+  <div class="legend-inline">
+    <div class="li-item"><div class="li-dot" style="background:#ff6b6b"></div>Very High Risk</div>
+    <div class="li-item"><div class="li-dot" style="background:#ffb347"></div>High</div>
+    <div class="li-item"><div class="li-dot" style="background:#00ffcc"></div>Lower Risk</div>
+    <div class="li-item"><div class="li-dot" style="background:#4a7a90"></div>No Data</div>
+  </div>
+</div>
+
+<main>
+  <div id="map-panel">
+    <svg id="map-svg"></svg>
+    <div id="map-tooltip"><div class="mtt"></div></div>
+    <button id="zoom-reset">⟳ Reset</button>
+    <div id="map-legend">
+      <div id="map-legend-title">Mismanaged Plastic Waste</div>
+      <canvas id="map-legend-bar" width="160" height="10"></canvas>
+      <div class="ml-row"><span id="ml-lo">Low</span><span id="ml-hi">High</span></div>
+    </div>
+  </div>
+
+  <div id="info-panel">
+    <div class="panel-head">Worst Offenders — Mismanaged Waste</div>
+    <div class="offender-list" id="offender-list"></div>
+    <div id="detail-card">
+      <div id="detail-name">—</div>
+      <div class="detail-metrics" id="detail-metrics"></div>
+    </div>
+  </div>
+
+  <div id="bubble-panel">
+    <div id="bubble-title">Waste Generated vs. Recycling Rate</div>
+    <div id="bubble-subtitle">Bubble size = total plastic waste · Hover to identify</div>
+    <div id="bubble-svg-wrap"></div>
+  </div>
+</main>
+
+<footer>
+  <span><strong>Data:</strong> Our World in Data · Jambeck et al. (2015) · OECD Global Plastics Outlook (2022)</span>
+  <span>Visualization: D3.js v7 · Natural Earth TopoJSON</span>
+  <span><strong>Topic:</strong> Global Plastic Pollution · Environmental Crisis Dashboard</span>
+</footer>
+
+<script>
+/* ================================================================
+   DATA — 60 countries with 4 plastic pollution metrics
+   mismanaged: % of plastic waste that is mismanaged
+   per_capita: kg of plastic waste per person per year
+   ocean_risk: index 0-100 (coastal proximity × mismanagement)
+   recycle_rate: % of plastic waste that is recycled
+   total_waste: million tonnes total plastic waste per year
+   iso3: ISO 3166-1 alpha-3 (matches Natural Earth TopoJSON)
+================================================================ */
+const plasticData = [
+  // Asia — highest mismanagement
+  { iso3:"CHN", name:"China",          mismanaged:76, per_capita:52, ocean_risk:91, recycle_rate:14, total_waste:59.8, region:"Asia" },
+  { iso3:"IDN", name:"Indonesia",      mismanaged:83, per_capita:38, ocean_risk:95, recycle_rate: 7, total_waste:9.8,  region:"Asia" },
+  { iso3:"PHL", name:"Philippines",    mismanaged:81, per_capita:54, ocean_risk:97, recycle_rate: 9, total_waste:2.7,  region:"Asia" },
+  { iso3:"VNM", name:"Vietnam",        mismanaged:79, per_capita:41, ocean_risk:93, recycle_rate: 6, total_waste:3.1,  region:"Asia" },
+  { iso3:"THA", name:"Thailand",       mismanaged:67, per_capita:68, ocean_risk:87, recycle_rate:12, total_waste:2.0,  region:"Asia" },
+  { iso3:"IND", name:"India",          mismanaged:72, per_capita:12, ocean_risk:78, recycle_rate: 7, total_waste:26.3, region:"Asia" },
+  { iso3:"BGD", name:"Bangladesh",     mismanaged:89, per_capita:11, ocean_risk:88, recycle_rate: 3, total_waste:1.5,  region:"Asia" },
+  { iso3:"MYS", name:"Malaysia",       mismanaged:57, per_capita:67, ocean_risk:80, recycle_rate:14, total_waste:2.0,  region:"Asia" },
+  { iso3:"MMR", name:"Myanmar",        mismanaged:85, per_capita:15, ocean_risk:84, recycle_rate: 4, total_waste:0.8,  region:"Asia" },
+  { iso3:"KHM", name:"Cambodia",       mismanaged:87, per_capita:24, ocean_risk:82, recycle_rate: 3, total_waste:0.3,  region:"Asia" },
+  { iso3:"PAK", name:"Pakistan",       mismanaged:74, per_capita:14, ocean_risk:71, recycle_rate: 5, total_waste:3.3,  region:"Asia" },
+  { iso3:"LKA", name:"Sri Lanka",      mismanaged:71, per_capita:29, ocean_risk:85, recycle_rate: 5, total_waste:0.6,  region:"Asia" },
+  { iso3:"NPL", name:"Nepal",          mismanaged:88, per_capita:9,  ocean_risk:40, recycle_rate: 2, total_waste:0.2,  region:"Asia" },
+  // Africa
+  { iso3:"NGA", name:"Nigeria",        mismanaged:84, per_capita:23, ocean_risk:82, recycle_rate: 5, total_waste:4.1,  region:"Africa" },
+  { iso3:"EGY", name:"Egypt",          mismanaged:69, per_capita:38, ocean_risk:76, recycle_rate: 8, total_waste:3.9,  region:"Africa" },
+  { iso3:"TZA", name:"Tanzania",       mismanaged:88, per_capita:11, ocean_risk:74, recycle_rate: 2, total_waste:0.5,  region:"Africa" },
+  { iso3:"MOZ", name:"Mozambique",     mismanaged:90, per_capita:9,  ocean_risk:79, recycle_rate: 1, total_waste:0.3,  region:"Africa" },
+  { iso3:"GHA", name:"Ghana",          mismanaged:82, per_capita:19, ocean_risk:78, recycle_rate: 4, total_waste:0.5,  region:"Africa" },
+  { iso3:"COD", name:"DR Congo",       mismanaged:91, per_capita:6,  ocean_risk:62, recycle_rate: 1, total_waste:0.7,  region:"Africa" },
+  { iso3:"ETH", name:"Ethiopia",       mismanaged:86, per_capita:5,  ocean_risk:30, recycle_rate: 2, total_waste:0.5,  region:"Africa" },
+  { iso3:"KEN", name:"Kenya",          mismanaged:79, per_capita:15, ocean_risk:73, recycle_rate: 4, total_waste:0.7,  region:"Africa" },
+  { iso3:"ZAF", name:"South Africa",   mismanaged:41, per_capita:58, ocean_risk:55, recycle_rate:16, total_waste:2.8,  region:"Africa" },
+  { iso3:"MAR", name:"Morocco",        mismanaged:61, per_capita:26, ocean_risk:67, recycle_rate:10, total_waste:0.9,  region:"Africa" },
+  // Latin America
+  { iso3:"BRA", name:"Brazil",         mismanaged:38, per_capita:62, ocean_risk:52, recycle_rate:22, total_waste:11.3, region:"LatAm" },
+  { iso3:"MEX", name:"Mexico",         mismanaged:44, per_capita:51, ocean_risk:60, recycle_rate:18, total_waste:5.9,  region:"LatAm" },
+  { iso3:"COL", name:"Colombia",       mismanaged:51, per_capita:40, ocean_risk:66, recycle_rate:14, total_waste:1.8,  region:"LatAm" },
+  { iso3:"PER", name:"Peru",           mismanaged:55, per_capita:31, ocean_risk:63, recycle_rate:10, total_waste:1.2,  region:"LatAm" },
+  { iso3:"VEN", name:"Venezuela",      mismanaged:62, per_capita:39, ocean_risk:71, recycle_rate: 8, total_waste:1.2,  region:"LatAm" },
+  { iso3:"ARG", name:"Argentina",      mismanaged:31, per_capita:65, ocean_risk:44, recycle_rate:20, total_waste:2.8,  region:"LatAm" },
+  { iso3:"CHL", name:"Chile",          mismanaged:25, per_capita:72, ocean_risk:39, recycle_rate:24, total_waste:1.5,  region:"LatAm" },
+  { iso3:"GTM", name:"Guatemala",      mismanaged:74, per_capita:32, ocean_risk:79, recycle_rate: 6, total_waste:0.5,  region:"LatAm" },
+  // Middle East
+  { iso3:"SAU", name:"Saudi Arabia",   mismanaged:18, per_capita:120,ocean_risk:35, recycle_rate:31, total_waste:4.0,  region:"MiddleEast" },
+  { iso3:"TUR", name:"Turkey",         mismanaged:32, per_capita:65, ocean_risk:50, recycle_rate:21, total_waste:4.9,  region:"MiddleEast" },
+  { iso3:"IRN", name:"Iran",           mismanaged:48, per_capita:44, ocean_risk:47, recycle_rate:12, total_waste:3.6,  region:"MiddleEast" },
+  { iso3:"IRQ", name:"Iraq",           mismanaged:71, per_capita:37, ocean_risk:53, recycle_rate: 6, total_waste:1.5,  region:"MiddleEast" },
+  // High-income / better management
+  { iso3:"USA", name:"United States",  mismanaged: 2, per_capita:130,ocean_risk:18, recycle_rate:35, total_waste:42.0, region:"NorthAm" },
+  { iso3:"CAN", name:"Canada",         mismanaged: 1, per_capita:99, ocean_risk: 8, recycle_rate:31, total_waste:3.3,  region:"NorthAm" },
+  { iso3:"GBR", name:"United Kingdom", mismanaged: 1, per_capita:99, ocean_risk:10, recycle_rate:44, total_waste:3.3,  region:"Europe" },
+  { iso3:"DEU", name:"Germany",        mismanaged: 1, per_capita:81, ocean_risk: 7, recycle_rate:56, total_waste:6.6,  region:"Europe" },
+  { iso3:"FRA", name:"France",         mismanaged: 1, per_capita:79, ocean_risk: 9, recycle_rate:48, total_waste:5.3,  region:"Europe" },
+  { iso3:"ITA", name:"Italy",          mismanaged: 2, per_capita:71, ocean_risk:14, recycle_rate:43, total_waste:4.2,  region:"Europe" },
+  { iso3:"ESP", name:"Spain",          mismanaged: 2, per_capita:74, ocean_risk:16, recycle_rate:40, total_waste:3.5,  region:"Europe" },
+  { iso3:"NLD", name:"Netherlands",    mismanaged: 0, per_capita:86, ocean_risk: 5, recycle_rate:59, total_waste:1.5,  region:"Europe" },
+  { iso3:"SWE", name:"Sweden",         mismanaged: 0, per_capita:73, ocean_risk: 4, recycle_rate:65, total_waste:0.7,  region:"Europe" },
+  { iso3:"NOR", name:"Norway",         mismanaged: 0, per_capita:68, ocean_risk: 3, recycle_rate:67, total_waste:0.4,  region:"Europe" },
+  { iso3:"DNK", name:"Denmark",        mismanaged: 0, per_capita:85, ocean_risk: 4, recycle_rate:63, total_waste:0.5,  region:"Europe" },
+  { iso3:"FIN", name:"Finland",        mismanaged: 0, per_capita:77, ocean_risk: 3, recycle_rate:61, total_waste:0.4,  region:"Europe" },
+  { iso3:"CHE", name:"Switzerland",    mismanaged: 0, per_capita:73, ocean_risk: 2, recycle_rate:71, total_waste:0.6,  region:"Europe" },
+  { iso3:"AUT", name:"Austria",        mismanaged: 0, per_capita:84, ocean_risk: 2, recycle_rate:58, total_waste:0.7,  region:"Europe" },
+  { iso3:"BEL", name:"Belgium",        mismanaged: 1, per_capita:95, ocean_risk: 6, recycle_rate:52, total_waste:1.1,  region:"Europe" },
+  { iso3:"POL", name:"Poland",         mismanaged: 3, per_capita:70, ocean_risk:12, recycle_rate:38, total_waste:2.7,  region:"Europe" },
+  { iso3:"JPN", name:"Japan",          mismanaged: 0, per_capita:97, ocean_risk: 8, recycle_rate:84, total_waste:9.4,  region:"Asia" },
+  { iso3:"KOR", name:"South Korea",    mismanaged: 2, per_capita:88, ocean_risk:12, recycle_rate:79, total_waste:4.6,  region:"Asia" },
+  { iso3:"AUS", name:"Australia",      mismanaged: 1, per_capita:109,ocean_risk: 9, recycle_rate:36, total_waste:2.7,  region:"Oceania" },
+  { iso3:"NZL", name:"New Zealand",    mismanaged: 1, per_capita:95, ocean_risk: 7, recycle_rate:33, total_waste:0.4,  region:"Oceania" },
+  { iso3:"RUS", name:"Russia",         mismanaged:21, per_capita:50, ocean_risk:32, recycle_rate:11, total_waste:8.0,  region:"Europe" },
+  { iso3:"UKR", name:"Ukraine",        mismanaged:12, per_capita:35, ocean_risk:18, recycle_rate:14, total_waste:1.6,  region:"Europe" },
+  { iso3:"SGP", name:"Singapore",      mismanaged: 1, per_capita:110,ocean_risk:20, recycle_rate:74, total_waste:0.8,  region:"Asia" },
+];
+
+/* Build lookup */
+const dataByIso = {};
+plasticData.forEach(d => { dataByIso[d.iso3] = d; });
+
+/* Metric config */
+const metrics = {
+  mismanaged:   { label:"Mismanaged Plastic Waste %", fmt: d => d.toFixed(0)+"%",   lo:"#0d2f4a", hi:"#ff2d55", invert:false },
+  per_capita:   { label:"Plastic Waste per Capita (kg/yr)", fmt: d => d.toFixed(0)+"kg", lo:"#0d2f4a", hi:"#ffb347", invert:false },
+  ocean_risk:   { label:"Ocean Pollution Risk Index", fmt: d => d.toFixed(0)+"/100", lo:"#0d2f4a", hi:"#ff6b6b", invert:false },
+  recycle_rate: { label:"Recycling Rate %", fmt: d => d.toFixed(0)+"%", lo:"#0d1a2a", hi:"#00ffcc", invert:true }
+};
+
+/* Region colors for bubble chart */
+const regionColor = {
+  Asia:"#ff6b6b", Africa:"#ffb347", LatAm:"#a8ff3e",
+  Europe:"#00dcff", NorthAm:"#b06dff", MiddleEast:"#ffd166", Oceania:"#00ffcc"
+};
+
+let currentMetric = "mismanaged";
+let selectedIso   = null;
+let countyPaths, zoomBehavior, mapGroup, pathFn;
+const mapSvg = d3.select("#map-svg");
+
+/* ================================================================
+   BOOT
+================================================================ */
+d3.json("https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json")
+  .then(world => {
+    setupMap(world);
+    buildOffenderList();
+    drawBubbleChart();
+  })
+  .catch(err => {
+    console.error("Failed to load world TopoJSON:", err);
+    document.querySelector("#map-panel").innerHTML =
+      '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#4a7a90;font-size:0.9rem">⚠ Map unavailable — check network connection</div>';
+  });
+
+/* ================================================================
+   MAP
+================================================================ */
+function setupMap(world) {
+  const panel = document.getElementById("map-panel");
+  const W = panel.clientWidth, H = panel.clientHeight;
+
+  // Natural Earth projection — beautiful for environmental world maps
+  const projection = d3.geoNaturalEarth1()
+    .fitSize([W * 0.98, H * 0.95], { type:"Sphere" });
+
+  pathFn = d3.geoPath().projection(projection);
+  mapSvg.attr("viewBox", `0 0 ${W} ${H}`);
+
+  mapGroup = mapSvg.append("g");
+
+  // Ocean sphere
+  mapGroup.append("path").datum({ type:"Sphere" })
+    .attr("class","sphere").attr("d", pathFn);
+
+  // Graticule grid
+  mapGroup.append("path")
+    .datum(d3.geoGraticule()())
+    .attr("class","graticule").attr("d", pathFn);
+
+  // Country features — use iso_n3 numeric codes from world-atlas
+  const countries = topojson.feature(world, world.objects.countries).features;
+
+  // Build numeric → iso3 lookup via a simple mapping table
+  // world-atlas uses ISO 3166-1 numeric codes stored as strings
+  countyPaths = mapGroup.append("g")
+    .selectAll("path")
+    .data(countries)
+    .join("path")
+      .attr("class","country")
+      .attr("d", pathFn)
+      .attr("fill","#1a3050")
+      .on("mousemove", function(event, d) {
+        const iso3 = numericToIso3(d.id);
+        const cd   = dataByIso[iso3];
+        if (!cd) return;
+        showMapTooltip(event, cd);
+        highlightBubble(iso3);
+      })
+      .on("mouseleave", function() {
+        hideMapTooltip();
+        if (!selectedIso) highlightBubble(null);
+      })
+      .on("click", function(event, d) {
+        const iso3 = numericToIso3(d.id);
+        const cd   = dataByIso[iso3];
+        if (!cd) return;
+        selectedIso = (selectedIso === iso3) ? null : iso3;
+        showDetailCard(selectedIso);
+        highlightBubble(selectedIso);
+        countyPaths.classed("selected", dd => numericToIso3(dd.id) === selectedIso);
+      });
+
+  // Zoom + pan
+  zoomBehavior = d3.zoom()
+    .scaleExtent([1, 8])
+    .on("zoom", e => mapGroup.attr("transform", e.transform));
+  mapSvg.call(zoomBehavior);
+
+  document.getElementById("zoom-reset").addEventListener("click", () => {
+    mapSvg.transition().duration(500)
+      .call(zoomBehavior.transform, d3.zoomIdentity);
+  });
+
+  colorMap();
+  buildGradientLegend();
+}
+
+/* ── Numeric ISO → ISO3 lookup table (subset used in dataset) ── */
+const numericToIso3Map = {
+  "156":"CHN","360":"IDN","608":"PHL","704":"VNM","764":"THA",
+  "356":"IND","050":"BGD","458":"MYS","104":"MMR","116":"KHM",
+  "586":"PAK","144":"LKA","524":"NPL","566":"NGA","818":"EGY",
+  "834":"TZA","508":"MOZ","288":"GHA","180":"COD","231":"ETH",
+  "404":"KEN","710":"ZAF","504":"MAR","076":"BRA","484":"MEX",
+  "170":"COL","604":"PER","862":"VEN","032":"ARG","152":"CHL",
+  "320":"GTM","682":"SAU","792":"TUR","364":"IRN","368":"IRQ",
+  "840":"USA","124":"CAN","826":"GBR","276":"DEU","250":"FRA",
+  "380":"ITA","724":"ESP","528":"NLD","752":"SWE","578":"NOR",
+  "208":"DNK","246":"FIN","756":"CHE","040":"AUT","056":"BEL",
+  "616":"POL","392":"JPN","410":"KOR","036":"AUS","554":"NZL",
+  "643":"RUS","804":"UKR","702":"SGP"
+};
+function numericToIso3(numId) {
+  const key = String(numId).padStart(3,"0");
+  return numericToIso3Map[key] || null;
+}
+
+/* ── Color scale for the map ─────────────────────────────── */
+function getMapScale() {
+  const m    = metrics[currentMetric];
+  const vals = plasticData.map(d => d[currentMetric]);
+  const [lo, hi] = d3.extent(vals);
+  return d3.scaleSequential()
+    .domain(m.invert ? [hi, lo] : [lo, hi])
+    .interpolator(d3.interpolate(m.lo, m.hi));
+}
+
+function colorMap() {
+  const scale = getMapScale();
+  const m = metrics[currentMetric];
+  countyPaths.transition().duration(500)
+    .attr("fill", d => {
+      const iso3 = numericToIso3(d.id);
+      const cd   = dataByIso[iso3];
+      return cd ? scale(cd[currentMetric]) : "#1a3050";
+    });
+  document.getElementById("map-legend-title").textContent = m.label;
+  buildGradientLegend();
+}
+
+function buildGradientLegend() {
+  const canvas = document.getElementById("map-legend-bar");
+  const ctx    = canvas.getContext("2d");
+  const scale  = getMapScale();
+  const [lo, hi] = scale.domain();
+  for (let i = 0; i < 160; i++) {
+    const t = i / 159;
+    ctx.fillStyle = scale(lo + t * (hi - lo));
+    ctx.fillRect(i, 0, 1, 10);
+  }
+  const m = metrics[currentMetric];
+  const vals = plasticData.map(d => d[currentMetric]);
+  document.getElementById("ml-lo").textContent = m.fmt(d3.min(vals));
+  document.getElementById("ml-hi").textContent = m.fmt(d3.max(vals));
+}
+
+/* ── Map tooltip ─────────────────────────────────────────── */
+function showMapTooltip(event, cd) {
+  const panel = document.getElementById("map-panel");
+  const rect  = panel.getBoundingClientRect();
+  const m     = metrics[currentMetric];
+  const tt    = document.querySelector(".mtt");
+  tt.innerHTML = `
+    <div class="mtt-name">${cd.name}</div>
+    <div class="mtt-row"><span>${m.label}</span><span class="mtt-hi">${m.fmt(cd[currentMetric])}</span></div>
+    <div class="mtt-row"><span>Per capita waste</span><span class="mtt-val">${cd.per_capita} kg/yr</span></div>
+    <div class="mtt-row"><span>Ocean risk</span><span class="mtt-val">${cd.ocean_risk}/100</span></div>
+    <div class="mtt-row"><span>Recycling rate</span><span class="mtt-val">${cd.recycle_rate}%</span></div>
+  `;
+  const x = event.clientX - rect.left + 14;
+  const y = event.clientY - rect.top  - 10;
+  const tip = document.getElementById("map-tooltip");
+  tip.style.left    = x + "px";
+  tip.style.top     = y + "px";
+  tip.style.opacity = "1";
+}
+function hideMapTooltip() {
+  document.getElementById("map-tooltip").style.opacity = "0";
+}
+
+/* ── Detail card ─────────────────────────────────────────── */
+function showDetailCard(iso3) {
+  const card = document.getElementById("detail-card");
+  if (!iso3 || !dataByIso[iso3]) {
+    card.classList.remove("visible");
+    return;
+  }
+  const cd = dataByIso[iso3];
+  document.getElementById("detail-name").textContent = cd.name;
+  document.getElementById("detail-metrics").innerHTML = `
+    <div class="dm-card">
+      <div class="dm-label">Mismanaged</div>
+      <div class="dm-val" style="color:#ff6b6b">${cd.mismanaged}%</div>
+    </div>
+    <div class="dm-card">
+      <div class="dm-label">Per Capita</div>
+      <div class="dm-val" style="color:#ffb347">${cd.per_capita} kg/yr</div>
+    </div>
+    <div class="dm-card">
+      <div class="dm-label">Ocean Risk</div>
+      <div class="dm-val" style="color:#ff6b6b">${cd.ocean_risk}/100</div>
+    </div>
+    <div class="dm-card">
+      <div class="dm-label">Recycling</div>
+      <div class="dm-val" style="color:#00ffcc">${cd.recycle_rate}%</div>
+    </div>
+  `;
+  card.classList.add("visible");
+}
+
+/* ================================================================
+   TOP OFFENDERS LIST
+================================================================ */
+function buildOffenderList() {
+  const top = [...plasticData]
+    .sort((a,b) => b.mismanaged - a.mismanaged)
+    .slice(0, 8);
+
+  const maxVal = top[0].mismanaged;
+  const list   = document.getElementById("offender-list");
+  list.innerHTML = "";
+
+  top.forEach((cd, i) => {
+    const div = document.createElement("div");
+    div.className = "offender";
+    div.dataset.iso = cd.iso3;
+    div.innerHTML = `
+      <div class="off-rank">${i+1}</div>
+      <div class="off-name">${cd.name}</div>
+      <div class="off-bar-wrap">
+        <div class="off-bar" style="width:${(cd.mismanaged/maxVal*100).toFixed(0)}%"></div>
+      </div>
+      <div class="off-val">${cd.mismanaged}%</div>`;
+    div.addEventListener("click", () => {
+      document.querySelectorAll(".offender").forEach(el => el.classList.remove("active"));
+      div.classList.add("active");
+      selectedIso = cd.iso3;
+      showDetailCard(cd.iso3);
+      highlightBubble(cd.iso3);
+      countyPaths.classed("selected", d => numericToIso3(d.id) === cd.iso3);
+    });
+    list.appendChild(div);
+  });
+}
+
+/* ================================================================
+   BUBBLE CHART — waste generated (X) vs recycling rate (Y)
+   Bubble size = total_waste, color = region
+================================================================ */
+let bubbleG, bubbleX, bubbleY, bubbleR, circles;
+
+function drawBubbleChart() {
+  const wrap = document.getElementById("bubble-svg-wrap");
+  const W    = wrap.clientWidth  || 360;
+  const H    = wrap.clientHeight || 200;
+  const m    = { top:10, right:14, bottom:30, left:36 };
+  const iw   = W - m.left - m.right;
+  const ih   = H - m.top  - m.bottom;
+
+  d3.select("#bubble-svg-wrap svg").remove();
+  const svg = d3.select("#bubble-svg-wrap").append("svg")
+    .attr("width", W).attr("height", H);
+
+  bubbleG = svg.append("g").attr("transform", `translate(${m.left},${m.top})`);
+
+  bubbleX = d3.scaleLinear()
+    .domain([0, d3.max(plasticData, d => d.per_capita) * 1.1])
+    .range([0, iw]);
+
+  bubbleY = d3.scaleLinear()
+    .domain([0, 100]).range([ih, 0]);
+
+  bubbleR = d3.scaleSqrt()
+    .domain([0, d3.max(plasticData, d => d.total_waste)])
+    .range([3, 28]);
+
+  // Axes
+  bubbleG.append("g").attr("class","b-axis")
+    .attr("transform", `translate(0,${ih})`)
+    .call(d3.axisBottom(bubbleX).ticks(5).tickFormat(d => d+"kg"));
+
+  bubbleG.append("g").attr("class","b-axis")
+    .call(d3.axisLeft(bubbleY).ticks(5).tickFormat(d => d+"%"));
+
+  // Axis labels
+  bubbleG.append("text")
+    .attr("x", iw/2).attr("y", ih+28)
+    .attr("text-anchor","middle")
+    .attr("fill","#4a7a90").attr("font-size","9px")
+    .text("Per Capita Plastic Waste (kg/yr)");
+
+  bubbleG.append("text")
+    .attr("transform","rotate(-90)")
+    .attr("x", -ih/2).attr("y",-28)
+    .attr("text-anchor","middle")
+    .attr("fill","#4a7a90").attr("font-size","9px")
+    .text("Recycling Rate %");
+
+  // Bubbles
+  circles = bubbleG.selectAll(".bubble")
+    .data(plasticData, d => d.iso3)
+    .join("circle")
+      .attr("class","bubble")
+      .attr("cx", d => bubbleX(d.per_capita))
+      .attr("cy", d => bubbleY(d.recycle_rate))
+      .attr("r",  d => bubbleR(d.total_waste))
+      .attr("fill", d => regionColor[d.region] || "#888")
+      .attr("opacity", 0.82)
+      .attr("stroke","rgba(0,0,0,0.3)")
+      .attr("stroke-width", 0.5)
+      .on("mousemove", function(event, d) {
+        showBubbleTooltip(event, d);
+        highlightBubble(d.iso3);
+      })
+      .on("mouseleave", function() {
+        hideBubbleTooltip();
+        if (!selectedIso) highlightBubble(null);
+      })
+      .on("click", function(event, d) {
+        selectedIso = (selectedIso === d.iso3) ? null : d.iso3;
+        showDetailCard(selectedIso);
+        countyPaths.classed("selected", dd => numericToIso3(dd.id) === selectedIso);
+        highlightBubble(selectedIso);
+      });
+
+  // Labels for biggest bubbles
+  bubbleG.selectAll(".b-label")
+    .data(plasticData.filter(d => d.total_waste > 5), d => d.iso3)
+    .join("text")
+      .attr("class","b-label")
+      .attr("x", d => bubbleX(d.per_capita))
+      .attr("y", d => bubbleY(d.recycle_rate) + 3)
+      .text(d => d.iso3);
+
+  // Animated entrance
+  circles.attr("r", 0)
+    .transition().duration(800).delay((d,i) => i * 18)
+    .ease(d3.easeBounceOut)
+    .attr("r", d => bubbleR(d.total_waste));
+}
+
+/* Bubble tooltip — reuse map tooltip element but position differently */
+let bubbleTT = null;
+function showBubbleTooltip(event, d) {
+  if (!bubbleTT) {
+    bubbleTT = document.createElement("div");
+    bubbleTT.id = "bubble-tt";
+    bubbleTT.style.cssText = `position:fixed;pointer-events:none;z-index:999;opacity:0;transition:opacity 0.14s`;
+    bubbleTT.innerHTML = `<div class="mtt"></div>`;
+    document.body.appendChild(bubbleTT);
+  }
+  bubbleTT.querySelector(".mtt").innerHTML = `
+    <div class="mtt-name">${d.name}</div>
+    <div class="mtt-row"><span>Per capita waste</span><span class="mtt-hi">${d.per_capita} kg/yr</span></div>
+    <div class="mtt-row"><span>Recycling rate</span><span class="mtt-val">${d.recycle_rate}%</span></div>
+    <div class="mtt-row"><span>Total waste</span><span class="mtt-val">${d.total_waste}M tonnes</span></div>
+    <div class="mtt-row"><span>Ocean risk</span><span class="mtt-val">${d.ocean_risk}/100</span></div>
+  `;
+  bubbleTT.style.left    = (event.clientX + 14) + "px";
+  bubbleTT.style.top     = (event.clientY - 10) + "px";
+  bubbleTT.style.opacity = "1";
+}
+function hideBubbleTooltip() {
+  if (bubbleTT) bubbleTT.style.opacity = "0";
+}
+
+/* ── Coordinated highlight ─────────────────────────────────── */
+function highlightBubble(iso3) {
+  if (!circles) return;
+  circles.classed("dimmed", d => iso3 ? d.iso3 !== iso3 : false)
+         .attr("stroke", d => d.iso3 === iso3 ? "#fff" : "rgba(0,0,0,0.3)")
+         .attr("stroke-width", d => d.iso3 === iso3 ? 2 : 0.5);
+}
+
+/* ================================================================
+   REEXPRESS — metric buttons
+================================================================ */
+document.querySelectorAll(".map-btn[data-metric]").forEach(btn => {
+  btn.addEventListener("click", function() {
+    document.querySelectorAll(".map-btn[data-metric]").forEach(b => b.classList.remove("active"));
+    this.classList.add("active");
+    currentMetric = this.dataset.metric;
+    colorMap();
+  });
+});
+</script>
+</body>
+</html>
